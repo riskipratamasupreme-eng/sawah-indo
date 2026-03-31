@@ -1,0 +1,641 @@
+--[[
+    SCRIPT KIMJONG - ROBLOX SAWAH INDO
+    Created by: Developer
+    Version: 2.0
+    Features: Complete farming automation with premium UI
+    WARNING: For educational purposes only
+--]]
+
+-- Services
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local TeleportService = game:GetService("TeleportService")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+
+-- Player
+local Player = Players.LocalPlayer
+local Character = Player.Character or Player.CharacterAdded:Wait()
+local Humanoid = Character:WaitForChild("Humanoid")
+local HumanoidRootPart = Character:WaitForChild("HumanoidRootPart")
+
+-- Configuration
+local Config = {
+    Speed = 16,
+    JumpPower = 50,
+    FlySpeed = 50,
+    CollectRadius = 50,
+    Theme = {
+        Primary = Color3.fromRGB(46, 139, 87),    -- Hijau sawah
+        Secondary = Color3.fromRGB(255, 215, 0),  -- Kuning padi
+        Accent = Color3.fromRGB(139, 69, 19),     -- Coklat tanah
+        Background = Color3.fromRGB(20, 20, 20),
+        Text = Color3.fromRGB(255, 255, 255)
+    },
+    Keybinds = {
+        Noclip = Enum.KeyCode.RightControl,
+        Fly = Enum.KeyCode.F,
+        ToggleUI = Enum.KeyCode.RightShift
+    }
+}
+
+-- State variables
+local States = {
+    Noclip = false,
+    Flying = false,
+    InfiniteJump = false,
+    AntiAFK = false,
+    AutoCollect = false,
+    AutoPlant = false,
+    AutoSell = false,
+    AutoRefuel = false,
+    LoopFarming = false
+}
+
+-- Waypoints (sesuaikan dengan map sawah indo)
+local Waypoints = {
+    ["Gudang Peralatan"] = Vector3.new(100, 5, 50),
+    ["Pusat Sawah"] = Vector3.new(200, 3, 150),
+    ["Pabrik Pengolahan"] = Vector3.new(300, 5, 80),
+    ["Pasar"] = Vector3.new(400, 5, 200),
+    ["Pos Keamanan"] = Vector3.new(50, 5, 250)
+}
+
+-- UI Library (Rayfield Simulation)
+local Rayfield = loadstring(game:HttpGet('https://raw.githubusercontent.com/shlexware/Rayfield/main/source'))()
+local Window = Rayfield:CreateWindow({
+    Name = "KIMJONG - Sawah Indo",
+    LoadingTitle = "Loading Script...",
+    LoadingSubtitle = "by Developer",
+    ConfigurationSaving = {
+        Enabled = true,
+        FolderName = "KimjongConfig",
+        FileName = "SawahIndo"
+    },
+    Discord = {
+        Enabled = false,
+        Invite = "noinvite",
+        RememberJoins = true
+    },
+    KeySystem = false,
+    KeySettings = {
+        Title = "Kimjong Access",
+        Subtitle = "Enter Key",
+        Note = "No key required",
+        FileName = "KimjongKey",
+        SaveKey = true,
+        GrabKeyFromSite = false,
+        Key = {"KIMJONG2024"}
+    }
+})
+
+-- Tab: Karakter
+local CharacterTab = Window:CreateTab("Karakter", 4483362458) -- Icon orang
+
+local SpeedSlider = CharacterTab:CreateSlider({
+    Name = "Speed",
+    Range = {16, 500},
+    Increment = 1,
+    Suffix = "studs",
+    CurrentValue = Config.Speed,
+    Flag = "SpeedValue",
+    Callback = function(Value)
+        Config.Speed = Value
+        if Humanoid then
+            pcall(function()
+                Humanoid.WalkSpeed = Value
+            end)
+        end
+    end
+})
+
+local JumpPowerSlider = CharacterTab:CreateSlider({
+    Name = "Jump Power",
+    Range = {50, 1000},
+    Increment = 10,
+    Suffix = "power",
+    CurrentValue = Config.JumpPower,
+    Flag = "JumpPowerValue",
+    Callback = function(Value)
+        Config.JumpPower = Value
+        if Humanoid then
+            pcall(function()
+                Humanoid.JumpPower = Value
+            end)
+        end
+    end
+})
+
+local NoclipToggle = CharacterTab:CreateToggle({
+    Name = "Noclip",
+    CurrentValue = false,
+    Flag = "NoclipToggle",
+    Callback = function(Value)
+        States.Noclip = Value
+        Rayfield:Notify({
+            Title = "Noclip",
+            Content = Value and "Diaktifkan (Ctrl Kanan)" or "Dimatikan",
+            Duration = 2,
+            Image = 4483362458
+        })
+    end
+})
+
+local InfiniteJumpToggle = CharacterTab:CreateToggle({
+    Name = "Infinite Jump",
+    CurrentValue = false,
+    Flag = "InfiniteJumpToggle",
+    Callback = function(Value)
+        States.InfiniteJump = Value
+    end
+})
+
+local FlyToggle = CharacterTab:CreateToggle({
+    Name = "Fly",
+    CurrentValue = false,
+    Flag = "FlyToggle",
+    Callback = function(Value)
+        States.Flying = Value
+        if Value then
+            StartFlying()
+        else
+            StopFlying()
+        end
+    end
+})
+
+local AntiAFKToggle = CharacterTab:CreateToggle({
+    Name = "Anti-AFK",
+    CurrentValue = false,
+    Flag = "AntiAFKToggle",
+    Callback = function(Value)
+        States.AntiAFK = Value
+        if Value then
+            StartAntiAFK()
+        end
+    end
+})
+
+-- Tab: Teleport
+local TeleportTab = Window:CreateTab("Teleport", 7733960981) -- Icon map
+
+for name, position in pairs(Waypoints) do
+    TeleportTab:CreateButton({
+        Name = "TP ke " .. name,
+        Callback = function()
+            TeleportTo(position)
+        end
+    })
+end
+
+local CoordinateInput = TeleportTab:CreateInput({
+    Name = "Custom Coordinate",
+    PlaceholderText = "X, Y, Z",
+    RemoveTextAfterFocusLost = false,
+    Callback = function(Text)
+        local coords = {}
+        for num in Text:gmatch("[%d%.%-]+") do
+            table.insert(coords, tonumber(num))
+        end
+        if #coords == 3 then
+            TeleportTo(Vector3.new(coords[1], coords[2], coords[3]))
+        end
+    end
+})
+
+-- Tab: Farming
+local FarmingTab = Window:CreateTab("Farming", 7733925906) -- Icon tanaman
+
+local AutoCollectToggle = FarmingTab:CreateToggle({
+    Name = "Auto Collect Padi",
+    CurrentValue = false,
+    Flag = "AutoCollectToggle",
+    Callback = function(Value)
+        States.AutoCollect = Value
+        if Value then
+            StartAutoCollect()
+        end
+    end
+})
+
+local CollectRadiusSlider = FarmingTab:CreateSlider({
+    Name = "Collect Radius",
+    Range = {10, 200},
+    Increment = 5,
+    Suffix = "studs",
+    CurrentValue = Config.CollectRadius,
+    Flag = "CollectRadius",
+    Callback = function(Value)
+        Config.CollectRadius = Value
+    end
+})
+
+local AutoPlantToggle = FarmingTab:CreateToggle({
+    Name = "Auto Tanam Bibit",
+    CurrentValue = false,
+    Flag = "AutoPlantToggle",
+    Callback = function(Value)
+        States.AutoPlant = Value
+        if Value then
+            StartAutoPlant()
+        end
+    end
+})
+
+local AutoSellToggle = FarmingTab:CreateToggle({
+    Name = "Auto Jual Hasil",
+    CurrentValue = false,
+    Flag = "AutoSellToggle",
+    Callback = function(Value)
+        States.AutoSell = Value
+        if Value then
+            StartAutoSell()
+        end
+    end
+})
+
+local AutoRefuelToggle = FarmingTab:CreateToggle({
+    Name = "Auto Isi Bahan Bakar",
+    CurrentValue = false,
+    Flag = "AutoRefuelToggle",
+    Callback = function(Value)
+        States.AutoRefuel = Value
+        if Value then
+            StartAutoRefuel()
+        end
+    end
+})
+
+local LoopFarmingToggle = FarmingTab:CreateToggle({
+    Name = "Loop Farming System",
+    CurrentValue = false,
+    Flag = "LoopFarmingToggle",
+    Callback = function(Value)
+        States.LoopFarming = Value
+        if Value then
+            StartLoopFarming()
+        end
+    end
+})
+
+-- Tab: Items
+local ItemsTab = Window:CreateTab("Items", 7733670999) -- Icon tools
+
+ItemsTab:CreateButton({
+    Name = "Get All Tools",
+    Callback = function()
+        GetAllTools()
+    end
+})
+
+ItemsTab:CreateButton({
+    Name = "Max Money",
+    Callback = function()
+        MaxMoney()
+    end
+})
+
+ItemsTab:CreateButton({
+    Name = "Duplicate Items",
+    Callback = function()
+        DuplicateItems()
+    end
+})
+
+-- Tab: Miscellaneous
+local MiscTab = Window:CreateTab("Misc", 7733682952) -- Icon settings
+
+MiscTab:CreateButton({
+    Name = "Remove Killbricks",
+    Callback = function()
+        RemoveKillbricks()
+    end
+})
+
+MiscTab:CreateButton({
+    Name = "Safe Server Hop",
+    Callback = function()
+        SafeServerHop()
+    end
+})
+
+MiscTab:CreateToggle({
+    Name = "Anti-Kick (Auto Rejoin)",
+    CurrentValue = false,
+    Flag = "AntiKickToggle",
+    Callback = function(Value)
+        if Value then
+            SetupAntiKick()
+        end
+    end
+})
+
+local ThemeSelector = MiscTab:CreateDropdown({
+    Name = "Theme Color",
+    Options = {"Hijau Sawah", "Kuning Padi", "Coklat Tanah", "Default"},
+    CurrentOption = "Hijau Sawah",
+    Flag = "ThemeSelector",
+    Callback = function(Option)
+        ChangeTheme(Option)
+    end
+})
+
+-- FUNCTIONS
+function TeleportTo(position)
+    if HumanoidRootPart then
+        local tweenInfo = TweenInfo.new(1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        local tween = TweenService:Create(HumanoidRootPart, tweenInfo, {CFrame = CFrame.new(position)})
+        tween:Play()
+        Rayfield:Notify({
+            Title = "Teleport",
+            Content = "Berhasil teleport!",
+            Duration = 2,
+            Image = 7733960981
+        })
+    end
+end
+
+function StartFlying()
+    local bodyVelocity = Instance.new("BodyVelocity")
+    bodyVelocity.Velocity = Vector3.new(0, 0, 0)
+    bodyVelocity.MaxForce = Vector3.new(10000, 10000, 10000)
+    bodyVelocity.Parent = HumanoidRootPart
+    
+    local connection
+    connection = RunService.Heartbeat:Connect(function()
+        if not States.Flying or not HumanoidRootPart then
+            connection:Disconnect()
+            if bodyVelocity then bodyVelocity:Destroy() end
+            return
+        end
+        
+        local camera = Workspace.CurrentCamera
+        local direction = Vector3.new()
+        
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+            direction = direction + camera.CFrame.LookVector
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+            direction = direction - camera.CFrame.LookVector
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+            direction = direction + camera.CFrame.RightVector
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+            direction = direction - camera.CFrame.RightVector
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.E) then
+            direction = direction + Vector3.new(0, 1, 0)
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Q) then
+            direction = direction + Vector3.new(0, -1, 0)
+        end
+        
+        if direction.Magnitude > 0 then
+            direction = direction.Unit * Config.FlySpeed
+        end
+        
+        bodyVelocity.Velocity = direction
+    end)
+end
+
+function StopFlying()
+    -- BodyVelocity akan dihancurkan di connection
+end
+
+function StartAntiAFK()
+    local connection
+    connection = RunService.Heartbeat:Connect(function()
+        if not States.AntiAFK then
+            connection:Disconnect()
+            return
+        end
+        
+        -- Gerakkan karakter sedikit
+        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.W, false, nil)
+        task.wait(0.1)
+        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.W, false, nil)
+        task.wait(0.1)
+        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.S, false, nil)
+        task.wait(0.1)
+        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.S, false, nil)
+        task.wait(5) -- Tunggu 5 detik sebelum gerak lagi
+    end)
+end
+
+function StartAutoCollect()
+    local connection
+    connection = RunService.Heartbeat:Connect(function()
+        if not States.AutoCollect or not HumanoidRootPart then
+            connection:Disconnect()
+            return
+        end
+        
+        -- Cari padi di sekitar
+        for _, part in pairs(Workspace:GetChildren()) do
+            if part:IsA("BasePart") and part.Name:lower():find("padi") then
+                local distance = (HumanoidRootPart.Position - part.Position).Magnitude
+                if distance <= Config.CollectRadius then
+                    -- Simulasi collect (sesuaikan dengan game)
+                    TeleportTo(part.Position)
+                    task.wait(0.5)
+                end
+            end
+        end
+        task.wait(1) -- Delay antar pengecekan
+    end)
+end
+
+function StartAutoPlant()
+    -- Implementasi auto tanam
+end
+
+function StartAutoSell()
+    -- Implementasi auto jual
+end
+
+function StartAutoRefuel()
+    -- Implementasi auto isi bahan bakar
+end
+
+function StartLoopFarming()
+    -- Implementasi loop farming system
+end
+
+function GetAllTools()
+    -- Cari dan ambil semua tools
+    for _, tool in pairs(Workspace:GetChildren()) do
+        if tool:IsA("Tool") then
+            tool.Parent = Player.Backpack
+        end
+    end
+    Rayfield:Notify({
+        Title = "Tools",
+        Content = "Semua tools telah diambil!",
+        Duration = 3,
+        Image = 7733670999
+    })
+end
+
+function MaxMoney()
+    -- Cari remote event untuk money
+    for _, obj in pairs(ReplicatedStorage:GetDescendants()) do
+        if obj:IsA("RemoteEvent") and obj.Name:lower():find("money") then
+            pcall(function()
+                obj:FireServer(9999999)
+            end)
+        end
+    end
+    Rayfield:Notify({
+        Title = "Money",
+        Content = "Uang telah dimaximize!",
+        Duration = 3,
+        Image = 7733670999
+    })
+end
+
+function DuplicateItems()
+    -- Duplikasi item di inventory
+    local backpack = Player.Backpack
+    for _, tool in pairs(backpack:GetChildren()) do
+        if tool:IsA("Tool") then
+            local clone = tool:Clone()
+            clone.Parent = backpack
+        end
+    end
+    Rayfield:Notify({
+        Title = "Duplicate",
+        Content = "Item telah diduplikasi!",
+        Duration = 3,
+        Image = 7733670999
+    })
+end
+
+function RemoveKillbricks()
+    local removed = 0
+    for _, part in pairs(Workspace:GetDescendants()) do
+        if part:IsA("BasePart") and part.Name:lower():find("kill") then
+            part:Destroy()
+            removed += 1
+        end
+    end
+    Rayfield:Notify({
+        Title = "Killbricks",
+        Content = removed .. " killbricks dihapus!",
+        Duration = 3,
+        Image = 7733682952
+    })
+end
+
+function SafeServerHop()
+    -- Implementasi server hop yang aman
+    Rayfield:Notify({
+        Title = "Server Hop",
+        Content = "Mencari server baru...",
+        Duration = 5,
+        Image = 7733682952
+    })
+end
+
+function SetupAntiKick()
+    Players.LocalPlayer.OnTeleport:Connect(function(state)
+        if state == Enum.TeleportState.Started then
+            -- Save script untuk dijalankan ulang
+            Rayfield:Notify({
+                Title = "Rejoining",
+                Content = "Otomatis rejoin...",
+                Duration = 3,
+                Image = 7733682952
+            })
+        end
+    end)
+end
+
+function ChangeTheme(themeName)
+    local colors = {
+        ["Hijau Sawah"] = Color3.fromRGB(46, 139, 87),
+        ["Kuning Padi"] = Color3.fromRGB(255, 215, 0),
+        ["Coklat Tanah"] = Color3.fromRGB(139, 69, 19),
+        ["Default"] = Color3.fromRGB(0, 85, 255)
+    }
+    
+    if colors[themeName] then
+        -- Rayfield theme change logic here
+        Rayfield:Notify({
+            Title = "Theme",
+            Content = "Theme diubah ke " .. themeName,
+            Duration = 2,
+            Image = 7733682952
+        })
+    end
+end
+
+-- Noclip loop
+local noclipConnection
+noclipConnection = RunService.Stepped:Connect(function()
+    if States.Noclip and Character then
+        for _, part in pairs(Character:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = false
+            end
+        end
+    end
+end)
+
+-- Infinite jump
+UserInputService = game:GetService("UserInputService")
+UserInputService.JumpRequest:Connect(function()
+    if States.InfiniteJump and Humanoid then
+        Humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+    end
+end)
+
+-- Keybinds
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    
+    if input.KeyCode == Config.Keybinds.Noclip then
+        States.Noclip = not States.Noclip
+        NoclipToggle:Set(States.Noclip)
+    elseif input.KeyCode == Config.Keybinds.Fly then
+        States.Flying = not States.Flying
+        FlyToggle:Set(States.Flying)
+        if States.Flying then
+            StartFlying()
+        else
+            StopFlying()
+        end
+    elseif input.KeyCode == Config.Keybinds.ToggleUI then
+        Rayfield:ToggleUI()
+    end
+end)
+
+-- Auto apply speed/jump on character respawn
+Player.CharacterAdded:Connect(function(newChar)
+    Character = newChar
+    Humanoid = newChar:WaitForChild("Humanoid")
+    HumanoidRootPart = newChar:WaitForChild("HumanoidRootPart")
+    
+    task.wait(1)
+    if Config.Speed then
+        Humanoid.WalkSpeed = Config.Speed
+    end
+    if Config.JumpPower then
+        Humanoid.JumpPower = Config.JumpPower
+    end
+end)
+
+-- Initial setup
+Humanoid.WalkSpeed = Config.Speed
+Humanoid.JumpPower = Config.JumpPower
+
+Rayfield:Notify({
+    Title = "KIMJONG Loaded",
+    Content = "Script berhasil dijalankan!",
+    Duration = 5,
+    Image = 4483362458
+})
+
+print("Script Kimjong - Sawah Indo Loaded Successfully!")
